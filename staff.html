@@ -73,7 +73,8 @@
   .mcard .pts span { font-size: 12px; opacity: .8; }
   .acts { display: flex; gap: 8px; }
   .acts .btn { height: 52px; padding: 0 10px; font-size: 14px; }
-  .acts .main { flex: 1.6; font-size: 16px; }
+  .acts .main { flex: 1; min-width: 0; font-size: 15px; line-height: 1.25; }
+  .acts .btn svg { flex: none; }
   .acts .sub { flex: 1; background: rgba(255,255,255,.75); color: var(--ink); border-color: rgba(0,0,0,.14); font-weight: 400; }
   .mcard.black .acts .main { background: #f2f3f5; color: var(--ink); border-color: #f2f3f5; }
   .mcard.black .acts .sub { background: rgba(255,255,255,.08); color: #f2f3f5; border-color: rgba(255,255,255,.2); }
@@ -218,6 +219,37 @@
   </div>
 </div>
 
+<div class="modal" id="lateModal">
+  <div class="sheet">
+    <h3 style="margin:0 0 2px">เพิ่มชื่อในบิลที่ปิดแล้ว</h3>
+    <div class="pmName" id="ltName"></div>
+    <div class="muted" id="ltHint">เลือกบิลของลูกค้าคนนี้ (บิลวันนี้ที่ยังไม่มีชื่อ)</div>
+    <div class="list" id="ltList" style="margin-top:10px;max-height:46vh;overflow:auto"></div>
+    <div class="msg" id="ltMsg"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn ghost" onclick="closeLate()" id="ltCancel">ปิด</button>
+      <button class="btn" onclick="runLate()" id="ltOk" disabled>ใส่ชื่อ + เพิ่มแต้ม</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="cutModal">
+  <div class="sheet">
+    <div class="muted" id="cuBill"></div>
+    <h3 style="margin:6px 0 2px">บิลถูกแก้/ยกเลิก — ลดแต้ม?</h3>
+    <div class="pmName" id="cuName"></div>
+    <div class="pmPts" style="color:#b42318">−<b id="cuPts">0</b> แต้ม</div>
+    <label class="f" for="cuRemain">ยอดที่เหลือในบิล (บาท)</label>
+    <input type="number" id="cuRemain" min="0" step="0.01" oninput="previewCut()">
+    <div class="muted" id="cuSub" style="margin-top:6px"></div>
+    <div class="msg" id="cuMsg"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn ghost" onclick="closeCut()" id="cuCancel">ไม่ลด</button>
+      <button class="btn" onclick="confirmCut()" id="cuOk">ลดแต้ม</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="paidModal">
   <div class="sheet">
     <div class="muted" id="pmBill"></div>
@@ -315,6 +347,7 @@ if (host) {
     if (m.event === 'focusSearch') { switchTab('search'); $('q').focus(); $('q').select(); }
     if (m.event === 'gotoTab' && m.tab) switchTab(m.tab);
     if (m.event === 'paid') onPaid(m);
+    if (m.event === 'billEdited') onBillEdited(m);
   });
 }
 function setConn(running) {
@@ -419,6 +452,7 @@ function renderMember() {
   const bday = m.birthIso && Number(m.birthIso.slice(5, 7)) === new Date().getMonth() + 1;
   const gift = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11h16v9H4z"/><path d="M3 7h18v4H3z"/><path d="M12 7v13"/><path d="M12 7c-2-3-5-3-5-1s3 1 5 1c2 0 5 1 5-1s-3-2-5 1"/></svg>';
   const icBill = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>';
+  const icClock = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>';
   const icChat = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>';
   const icRx = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>';
   const pane = memberPane || 'redeem';
@@ -439,10 +473,13 @@ function renderMember() {
       </div>
       <div class="acts">
         ${m.hygeiaAddedAt
-          ? `<button class="btn main" id="selBtn" onclick="hygeiaSelect()">${icBill}เพิ่มชื่อในบิลขาย</button>`
+          ? `<button class="btn main" id="selBtn" onclick="hygeiaSelect()">${icBill}เพิ่มชื่อในบิลขายปัจจุบัน</button>`
           : `<button class="btn main" id="addHBtn" onclick="hygeiaAdd(current, 'addHBtn')">${icBill}เพิ่มลง Hygeia + ใส่ในบิล</button>`}
+        <button class="btn main" onclick="openLate()">${icClock}เพิ่มชื่อในบิลที่ปิดแล้ว</button>
+      </div>
+      <div class="acts" style="margin-top:8px">
         <button class="btn sub" onclick="openChat()" title="${m.chatId ? 'เปิดห้องแชทของลูกค้า' : 'ยังไม่มีลิงก์ห้องแชท — จะเปิดหน้ารวมแชทให้ค้นชื่อ'}">${icChat}แชท LINE</button>
-        <button class="btn sub" style="flex:1.15" onclick="openHygeiaHistory()" id="hyHistBtn">${icRx}ประวัติการจ่ายยา</button>
+        <button class="btn sub" onclick="openHygeiaHistory()" id="hyHistBtn">${icRx}ประวัติการจ่ายยา</button>
       </div>
     </div>
     <div class="msg" id="hMsg"></div>
@@ -477,13 +514,16 @@ function renderMember() {
       <div class="muted" style="margin-bottom:4px">ประวัติแต้มล่าสุด</div>${hist}
     </div>
 
-    <div class="foot"><button type="button" onclick="toggleManual()">เพิ่มแต้มเอง (กรณีพิเศษ)</button></div>
+    <div class="foot"><button type="button" onclick="toggleManual()">เพิ่ม / ลดแต้มเอง (กรณีพิเศษ)</button></div>
     <div class="card" id="manualPts" style="display:none;margin-top:8px">
-      <div class="muted" style="margin:0 0 8px">ปกติแต้มจะเด้งให้ยืนยันเองหลังกดรับเงิน (F3) ในไฮเจีย</div>
+      <div class="muted" style="margin:0 0 8px">ปกติแต้มจะเด้งให้ยืนยันเองหลังกดรับเงิน (F3) หรือหลังแก้/ยกเลิกบิลในไฮเจีย</div>
       <input type="number" id="amt" class="amount" placeholder="0.00" min="0" step="0.01" oninput="previewPts()">
       <div class="preview" id="ptsPreview">1 บาท = 1 แต้ม</div>
       <label class="consent"><input type="checkbox" id="bonus"> เป็นแต้มพิเศษ (ไม่นับเป็นยอดซื้อ)</label>
-      <button class="btn block" style="margin-top:10px" onclick="confirmPoints()" id="ptsBtn">ยืนยันเพิ่มแต้ม</button>
+      <div class="row" style="margin-top:10px">
+        <button class="btn ghost" style="color:#b42318;border-color:#e3b4ae" onclick="confirmDeduct()" id="cutBtn">− ลดแต้ม</button>
+        <button class="btn" onclick="confirmPoints()" id="ptsBtn">+ เพิ่มแต้ม</button>
+      </div>
       <div class="msg" id="pMsg"></div>
     </div>`;
 
@@ -505,13 +545,13 @@ function toggleManual() { const c = $('manualPts'); c.style.display = c.style.di
 
 function previewPts() {
   const a = Number($('amt').value || 0);
-  $('ptsPreview').textContent = a > 0 ? `จะได้รับ ${fmt(Math.floor(a))} แต้ม` : '1 บาท = 1 แต้ม';
+  $('ptsPreview').textContent = a > 0 ? `เพิ่มหรือลด ${fmt(Math.floor(a))} แต้ม` : '1 บาท = 1 แต้ม';
 }
 
 async function hygeiaSelect() {
-  const b = $('selBtn'); b.disabled = true; b.innerHTML = '<span class="spin"></span> กำลังใส่ชื่อในบิล…';
+  const b = $('selBtn'), label = b.innerHTML; b.disabled = true; b.innerHTML = '<span class="spin"></span> กำลังใส่ชื่อในบิล…';
   const r = await hostCall('hygeiaSelect', { phone: current.phone });
-  b.disabled = false; b.textContent = 'เพิ่มชื่อในบิลขาย';
+  b.disabled = false; b.innerHTML = label;
   if (r.ok) {
     showMsg('hMsg', 'ใส่ชื่อ ' + esc(current.hygeiaName) + ' ในบิลแล้ว · กดรับเงิน (F3) ในไฮเจียตามปกติ แล้วระบบจะถามเพิ่มแต้มให้');
     if (r.code) api('markHygeia', { phone: current.phone, code: r.code }, true);
@@ -605,8 +645,29 @@ async function confirmPoints() {
       current.points = r.totalPoints; current.yearlySpend = r.yearlySpend;
       current.history = [{ date: 'เมื่อสักครู่', type: 'ADD', points: amount, description: bonus ? 'คะแนนพิเศษ' : 'ซื้อสินค้า' }].concat(current.history || []);
       renderMember(); showMsg('pMsg', `เพิ่ม ${fmt(amount)} แต้มแล้ว · คงเหลือ ${fmt(r.totalPoints)} แต้ม`);
-    } else { b.disabled = false; b.textContent = 'ยืนยันเพิ่มแต้ม'; showMsg('pMsg', esc(r.message), 'err'); }
-  } catch (e) { b.disabled = false; b.textContent = 'ยืนยันเพิ่มแต้ม'; showMsg('pMsg', 'บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง', 'err'); }
+    } else { b.disabled = false; b.textContent = '+ เพิ่มแต้ม'; showMsg('pMsg', esc(r.message), 'err'); }
+  } catch (e) { b.disabled = false; b.textContent = '+ เพิ่มแต้ม'; showMsg('pMsg', 'บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง', 'err'); }
+}
+
+async function confirmDeduct() {
+  const m = current, amount = Math.floor(Number($('amt').value || 0));
+  if (amount <= 0) { showMsg('pMsg', 'ใส่จำนวนแต้มที่จะลดก่อน', 'err'); return; }
+  if (amount > m.points) { showMsg('pMsg', `แต้มคงเหลือมีแค่ ${fmt(m.points)} แต้ม`, 'err'); return; }
+  const bonus = $('bonus').checked;
+  if (!confirm(`ยืนยันลด ${fmt(amount)} แต้ม ของ ${m.hygeiaName}?\nเหลือ ${fmt(m.points - amount)} แต้ม` + (bonus ? '' : '\n(ยอดซื้อรวมปีนี้จะลดลงด้วย)'))) return;
+  const btns = [$('cutBtn'), $('ptsBtn')]; btns.forEach(b => b.disabled = true);
+  showMsg('pMsg', '<span class="spin"></span> กำลังลดแต้ม…');
+  try {
+    const r = await api('deductPoints', { phone: m.phone, amount, bonus }, true);
+    if (r.success) {
+      m.points = r.totalPoints; m.yearlySpend = r.yearlySpend;
+      m.history = [{ date: 'เมื่อสักครู่', type: 'REDEEM', points: r.cut, description: r.description }].concat(m.history || []);
+      if (current === m) { renderMember(); $('manualPts').style.display = 'block'; showMsg('pMsg', `ลด ${fmt(r.cut)} แต้มแล้ว · คงเหลือ ${fmt(r.totalPoints)} แต้ม`); }
+    } else { btns.forEach(b => b.disabled = false); showMsg('pMsg', esc(r.message), 'err'); }
+  } catch (e) {
+    // ไม่รู้ว่าระบบบันทึกไปแล้วหรือยัง → ให้ดูยอดล่าสุดก่อนกดซ้ำ
+    showMsg('pMsg', 'ไม่ได้รับคำตอบจากระบบ — ค้นหาลูกค้าใหม่เพื่อดูแต้มล่าสุดก่อนกดซ้ำ', 'err');
+  }
 }
 
 async function redeem(type) {
@@ -676,7 +737,7 @@ async function onPaid(m) {
     $('pmName').textContent = (m.name || m.code);
     $('pmPts').textContent = fmt(amount);
     $('pmSub').textContent = '';
-    showMsg('pmMsg', 'หาสมาชิกคนนี้ในระบบไม่ได้ (' + esc(lastErr) + ')<br>เพิ่มแต้มเองได้ที่แท็บค้นหา → "เพิ่มแต้มเอง"', 'err');
+    showMsg('pmMsg', 'หาสมาชิกคนนี้ในระบบไม่ได้ (' + esc(lastErr) + ')<br>เพิ่มแต้มเองได้ที่แท็บค้นหา → "เพิ่ม / ลดแต้มเอง"', 'err');
     $('pmOk').disabled = true; $('pmCancel').disabled = false;
     $('paidModal').classList.add('show');
     return;
@@ -721,6 +782,158 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { e.preventDefault(); if (!$('pmCancel').disabled) closePaid(); }
 });
 
+// ---------- ลดแต้มเมื่อบิลถูกแก้/ยกเลิกในไฮเจีย ----------
+let cut = null, cutQueue = [];                        // { bp, busy }
+async function onBillEdited(m) {
+  const known = m.total !== '' && m.total !== null && m.total !== undefined;
+  if (!m.bill || (!known && !m.touched)) return;      // แค่เปิดดู และอ่านยอดไม่ได้ → ไม่ถาม
+  let bp = null;
+  for (let i = 0; i < 3 && !bp; i++) {
+    try { bp = await api('billPoints', { bill: m.bill }); } catch (e) { await new Promise(res => setTimeout(res, 2000)); }
+  }
+  hostLog('cut-check ' + m.bill + ' ' + (bp ? (bp.success ? 'net=' + bp.net : 'fail ' + (bp.message || '')) : 'net-error'));
+  if (!bp) {
+    if (m.touched) { cutQueue.push({ bill: m.bill, fail: true }); nextCut(); }
+    return;
+  }
+  if (!bp.success || !bp.net) return;                 // บิลนี้ไม่เคยให้แต้ม หรือลดไปหมดแล้ว
+  if (known && Math.floor(Number(m.total)) >= bp.net) return;   // ยอดไม่ได้ลดลง
+  if (cutQueue.some(x => x.bill === m.bill) || (cut && cut.bill === m.bill)) return;
+  cutQueue.push({ bill: m.bill, bp, remain: known ? Number(m.total) : '' });
+  nextCut();
+}
+function nextCut() {
+  if (cut || !cutQueue.length) return;
+  cut = { ...cutQueue.shift(), busy: false, done: false };
+  $('cuBill').textContent = 'บิล ' + cut.bill + (cut.bp ? ' · เคยให้ ' + fmt(cut.bp.net) + ' แต้ม' : '');
+  $('cuName').textContent = cut.bp ? cut.bp.name : '';
+  $('cuRemain').value = cut.fail || cut.remain === '' ? '' : cut.remain; $('cuRemain').disabled = !!cut.fail;
+  $('cuCancel').disabled = false; $('cuCancel').textContent = cut.fail ? 'ปิด' : 'ไม่ลด'; $('cuOk').style.display = cut.fail ? 'none' : ''; $('cuOk').textContent = 'ลดแต้ม';
+  hideMsg('cuMsg');
+  if (cut.fail) { $('cuPts').textContent = '?'; $('cuSub').textContent = ''; showMsg('cuMsg', 'เชื่อมต่อระบบไม่ได้ จึงยังไม่รู้ว่าบิลนี้เคยให้แต้มไหม<br>เปิดบิลนี้ในไฮเจียอีกครั้งแล้วปิด ระบบจะตรวจให้ใหม่', 'err'); }
+  else { previewCut(); if (cut.remain === '') showMsg('cuMsg', 'อ่านยอดที่เหลือจากไฮเจียไม่ได้ — ใส่เอง (ยกเลิกทั้งบิล = 0)', 'warn'); }
+  $('cutModal').classList.add('show');
+  hostCall('showPanel', {}, 5000);
+}
+function cutAmount() {
+  const v = $('cuRemain').value.trim();
+  if (!cut || !cut.bp || v === '' || !(Number(v) >= 0)) return 0;
+  return Math.max(cut.bp.net - Math.floor(Number(v)), 0);
+}
+function previewCut() {
+  const n = cutAmount(); $('cuPts').textContent = fmt(n); $('cuOk').disabled = !n;
+  const left = cut.bp.points - n;
+  $('cuSub').textContent = n ? (left >= 0 ? 'แต้มคงเหลือหลังลด ' + fmt(left) + ' แต้ม' : 'ลูกค้ามีแค่ ' + fmt(cut.bp.points) + ' แต้ม — จะลดจนเหลือ 0 (ขาด ' + fmt(-left) + ')') : '';
+}
+async function confirmCut() {
+  if (!cut || cut.busy || cut.done || !cutAmount()) return;
+  const my = cut; my.busy = true;
+  $('cuOk').disabled = true; $('cuCancel').disabled = true; $('cuRemain').disabled = true; $('cuOk').innerHTML = '<span class="spin"></span>';
+  let r = null;
+  try { r = await api('deductPoints', { bill: my.bill, remain: Number($('cuRemain').value) }, true); } catch (e) {}
+  my.busy = false; $('cuCancel').disabled = false; $('cuRemain').disabled = false; $('cuOk').textContent = 'ลดแต้ม';
+  hostLog('cut-confirm ' + my.bill + ' ' + (r ? (r.success ? 'ok -' + r.cut : 'fail ' + (r.message || '')) : 'net-error'));
+  if (r && r.success) {
+    my.done = true; $('cuRemain').disabled = true; $('cuCancel').textContent = 'ปิด'; $('cuOk').style.display = 'none';
+    showMsg('cuMsg', 'ลด ' + fmt(r.cut) + ' แต้มแล้ว · คงเหลือ ' + fmt(r.totalPoints) + ' แต้ม' + (r.short ? '<br>แต้มไม่พอ ขาดอีก ' + fmt(r.short) + ' แต้ม' : ''), r.short ? 'warn' : 'ok');
+    if (current && current.phone === r.phone) {
+      current.points = r.totalPoints; current.yearlySpend = r.yearlySpend;
+      current.history = [{ date: 'เมื่อสักครู่', type: 'REDEEM', points: r.cut, description: r.description }].concat(current.history || []);
+      renderMember();
+    }
+    if (!r.short) setTimeout(() => { if (cut === my) closeCut(); }, 2500);
+  } else {
+    // กดซ้ำได้ปลอดภัย: ระบบหลังบ้านคิดจากยอดที่เหลือ ลดซ้ำไม่ได้
+    $('cuOk').disabled = false;
+    showMsg('cuMsg', r ? esc(r.message) : 'บันทึกไม่สำเร็จ ลองกดอีกครั้ง', r && r.duplicate ? 'warn' : 'err');
+  }
+}
+function closeCut() {
+  if (!cut || cut.busy) return;
+  if (!cut.done) hostLog('cut-close ' + cut.bill);
+  $('cutModal').classList.remove('show'); cut = null;
+  if (cutQueue.length) nextCut(); else if (!$('paidModal').classList.contains('show') && !$('lateModal').classList.contains('show')) hostHide();
+}
+
+// ---------- ใส่ชื่อย้อนหลังในบิลที่ปิดแล้ว + เพิ่มแต้มบิลนั้น ----------
+let late = null;                                      // { member, bills, bill, busy, done }
+async function openLate() {
+  const m = current; if (!m) return;
+  if (!host) { showMsg('hMsg', 'ปุ่มนี้ใช้ได้ในโปรแกรม doze. Member บนคอมร้านเท่านั้น', 'warn'); return; }
+  if (!m.hygeiaAddedAt) { showMsg('hMsg', 'ลูกค้าคนนี้ยังไม่อยู่ในไฮเจีย — กด "เพิ่มลง Hygeia" ก่อน แล้วค่อยกดปุ่มนี้', 'warn'); return; }
+  const my = late = { member: m, bills: [], bill: null, busy: false, done: false };
+  $('ltName').textContent = m.hygeiaName; hideMsg('ltMsg');
+  $('ltOk').style.display = ''; $('ltOk').disabled = true; $('ltOk').textContent = 'ใส่ชื่อ + เพิ่มแต้ม'; $('ltCancel').disabled = false;
+  $('ltList').innerHTML = '<div class="empty"><span class="spin"></span> กำลังโหลดบิล…</div>';
+  $('lateModal').classList.add('show');
+  const [h, t] = await Promise.all([hostCall('hygeiaRecentBills', {}, 8000), api('today').catch(() => null)]);
+  if (late !== my) return;
+  if (!h.ok) { $('ltList').innerHTML = ''; showMsg('ltMsg', /คำสั่งไม่ถูกต้อง/.test(h.error || '') ? 'โปรแกรมบนคอมยังเป็นรุ่นเก่า — ปิดแล้วเปิด doze. Member ใหม่' : esc(h.error || 'โหลดรายการบิลไม่ได้'), 'err'); return; }
+  const got = {}; ((t && t.items) || []).forEach(x => { if (x.bill) got[x.bill] = x.name; });
+  my.bills = (h.bills || []).map(b => ({ ...b, got: got[b.bill] || '' }));
+  renderLate();
+}
+function renderLate() {
+  $('ltList').innerHTML = late.bills.length ? late.bills.map((b, i) => `
+    <button type="button" class="item" style="text-align:left;font:inherit;color:inherit;cursor:pointer;${late.bill === b ? 'outline:2px solid var(--ink)' : ''}" ${b.got || late.busy ? 'disabled' : ''} onclick="pickLate(${i})">
+      <div class="t">${esc(b.time)} น. · ${Number(b.amount).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท</div>
+      <div class="s">บิล ${esc(b.bill)}${b.got ? ' · ได้แต้มแล้ว (' + esc(b.got) + ')' : ' · ' + fmt(Math.floor(b.amount)) + ' แต้ม'}</div>
+    </button>`).join('') : '<div class="empty">วันนี้ไม่มีบิลที่ยังไม่มีชื่อลูกค้า</div>';
+}
+function pickLate(i) {
+  if (!late || late.busy || late.done) return;
+  late.bill = late.bills[i]; hideMsg('ltMsg'); renderLate(); $('ltOk').disabled = false;
+}
+async function runLate() {
+  const my = late; if (!my || !my.bill || my.busy || my.done) return;
+  const m = my.member, b = my.bill;
+  my.busy = true; $('ltOk').disabled = true; $('ltCancel').disabled = true; $('ltOk').innerHTML = '<span class="spin"></span>'; renderLate();
+  showMsg('ltMsg', 'กำลังเปิดบิลในไฮเจีย — ตรวจชื่อแล้วกด <b>ยืนยันการเปลี่ยนลูกค้า</b> ในไฮเจีย');
+  const r = await hostCall('hygeiaLateName', { bill: b.bill, code: m.hygeiaCode || '', phone: m.phone, name: m.hygeiaName }, 240000);
+  my.busy = false; $('ltCancel').disabled = false;
+  if (!r.ok) {
+    $('ltOk').disabled = false; $('ltOk').textContent = 'ลองใหม่'; renderLate();
+    showMsg('ltMsg', esc(r.error || 'ใส่ชื่อในบิลไม่สำเร็จ') + (r.other ? '' :
+      '<div style="margin-top:8px"><button class="btn ghost" onclick="latePoints(true)">แก้ชื่อในไฮเจียเองแล้ว — เพิ่มแต้มบิลนี้</button></div>'), 'err');
+    return;
+  }
+  my.stuck = r.stuck;
+  if (r.code && !m.hygeiaCode) { m.hygeiaCode = r.code; api('markHygeia', { phone: m.phone, code: r.code }, true).catch(() => {}); }
+  await latePoints();
+}
+async function latePoints(ask) {
+  const my = late; if (!my || !my.bill || my.busy || my.done) return;
+  const m = my.member, b = my.bill, pts = Math.floor(b.amount);
+  if (ask && !confirm(`เพิ่ม ${fmt(pts)} แต้ม จากบิล ${b.bill} ให้ ${m.hygeiaName}?`)) return;
+  const named = ask ? '' : 'ใส่ชื่อในบิล ' + esc(b.bill) + ' แล้ว';
+  const stuck = my.stuck ? '<br>⚠️ หน้าขายยังมีชื่อลูกค้าคนนี้ค้างอยู่ — กด <b>F1</b> ในไฮเจียก่อนขายคนถัดไป' : '';
+  const finish = () => { my.done = true; $('ltOk').style.display = 'none'; $('ltList').innerHTML = ''; };
+  if (pts <= 0) { finish(); showMsg('ltMsg', named + ' · ยอดไม่ถึง 1 บาท ไม่มีแต้ม' + stuck); return; }
+  my.busy = true; $('ltOk').disabled = true; $('ltCancel').disabled = true;
+  showMsg('ltMsg', '<span class="spin"></span> ' + (named ? named + ' · ' : '') + 'กำลังเพิ่มแต้ม…');
+  let r = null;
+  try { r = await api('addPoints', { phone: m.phone, amount: pts, bill: b.bill }, true); } catch (e) {}
+  my.busy = false; $('ltCancel').disabled = false;
+  hostLog('late-points ' + b.bill + ' ' + (r && r.success ? 'ok' : 'fail ' + ((r && r.message) || 'net')));
+  if (r && r.success) {
+    finish();
+    if (current && current.phone === m.phone) {
+      current.points = r.totalPoints; current.yearlySpend = r.yearlySpend;
+      current.history = [{ date: 'เมื่อสักครู่', type: 'ADD', points: pts, description: 'ซื้อสินค้า · บิล ' + b.bill }].concat(current.history || []);
+      renderMember();
+    }
+    showMsg('ltMsg', (named ? named + '<br>' : '') + 'เพิ่ม ' + fmt(pts) + ' แต้มแล้ว · คงเหลือ ' + fmt(r.totalPoints) + ' แต้ม' + stuck, my.stuck ? 'warn' : 'ok');
+  } else if (r && r.duplicate) {
+    finish(); showMsg('ltMsg', (named ? named + '<br>' : '') + esc(r.message) + ' — ไม่เพิ่มซ้ำ' + stuck, 'warn');
+  } else {
+    // กดซ้ำได้ปลอดภัย: ระบบหลังบ้านกันแต้มซ้ำด้วยเลขบิล
+    $('ltOk').textContent = 'ลองใหม่'; $('ltOk').disabled = true;
+    showMsg('ltMsg', (named ? named + '<br>' : '') + 'แต่เพิ่มแต้มไม่สำเร็จ' + (r ? ': ' + esc(r.message) : ' (เชื่อมต่อระบบไม่ได้)') + stuck +
+      '<div style="margin-top:8px"><button class="btn ghost" onclick="latePoints()">ลองเพิ่มแต้มอีกครั้ง</button></div>', 'err');
+  }
+}
+function closeLate() { if (late && late.busy) return; $('lateModal').classList.remove('show'); late = null; }
+
 // ---------- สมาชิกใหม่ ----------
 let pendingItems = [];
 async function loadPending(force) {
@@ -757,6 +970,8 @@ function clearRegForm() {
 // Esc ที่แท็บค้นหา = ล้างหน้าจอพร้อมรับลูกค้าคนถัดไป (ยกเว้นตอนกล่องเพิ่มแต้มเปิดอยู่)
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || $('paidModal').classList.contains('show')) return;
+  if ($('cutModal').classList.contains('show')) { e.preventDefault(); closeCut(); return; }
+  if ($('lateModal').classList.contains('show')) { e.preventDefault(); closeLate(); return; }
   if ($('tab-search').classList.contains('active') && (current || $('q').value)) { e.preventDefault(); clearSearch(); }
 });
 let nextPane = null;
