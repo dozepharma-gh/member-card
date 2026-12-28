@@ -206,6 +206,18 @@
   </section>
 </main>
 
+<div class="modal" id="keyModal">
+  <div class="sheet">
+    <h3>ต้องใช้รหัสร้าน</h3>
+    <div id="keyHost" class="muted">รหัสในโปรแกรม doze. Member ไม่ตรงกับระบบหลังบ้าน — คลิกขวาไอคอนโปรแกรมที่มุมขวาล่าง → "คัดลอกรหัสร้าน" แล้วตรวจให้ตรงกับ STAFF_KEY ใน Apps Script จากนั้นกด "โหลดหน้าใหม่"</div>
+    <form id="keyWeb" onsubmit="saveStaffKey(event)">
+      <label class="f" for="keyInput">รหัสร้าน (กรอกครั้งเดียวสำหรับเครื่องนี้)</label>
+      <input type="text" id="keyInput" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <button class="btn block" style="margin-top:12px" type="submit">บันทึก</button>
+    </form>
+  </div>
+</div>
+
 <div class="modal" id="paidModal">
   <div class="sheet">
     <div class="muted" id="pmBill"></div>
@@ -243,18 +255,42 @@ async function api(fn, params = {}, write = false, timeoutMs) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs || (write ? 40000 : 20000));
   try {
-    let res;
-    if (write) {
-      res = await fetch(GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'staff', fn, ...params }), signal: ctl.signal });
-    } else {
-      const qs = new URLSearchParams({ action: 'staff', fn, ...params, _: Date.now() });
-      res = await fetch(GAS_URL + '?' + qs.toString(), { signal: ctl.signal });
-    }
-    return await res.json();
+    // ส่งแบบ POST ทุกคำสั่ง — รหัสร้านและข้อมูลลูกค้าจะได้ไม่ติดอยู่ใน URL
+    const key = await getStaffKey();
+    const res = await fetch(GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'staff', fn, ...params, key }), signal: ctl.signal });
+    const out = await res.json();
+    if (out && out.needKey) { askStaffKey(); throw new Error('รหัสร้านไม่ถูกต้อง'); }
+    $('keyModal').classList.remove('show');   // เรียกผ่านแล้ว → ปิดกล่องเอง (กรณีโปรแกรมตอบรหัสช้าชั่วคราว)
+    return out;
   } catch (e) {
     if (e && e.name === 'AbortError') throw new Error('ระบบตอบช้าเกินไป ลองใหม่อีกครั้ง');
     throw e;
   } finally { clearTimeout(t); }
+}
+
+// ---------- รหัสร้าน ----------
+// บนคอมร้าน: โปรแกรม doze. Member ส่งรหัสให้เอง · บนมือถือ/เบราว์เซอร์: กรอกครั้งเดียว จำไว้ในเครื่องนั้น
+let staffKey = '';
+async function getStaffKey() {
+  if (staffKey) return staffKey;
+  if (host) { const r = await hostCall('staffKey', {}, 5000); if (r.ok && r.key) staffKey = r.key; }
+  else { try { staffKey = localStorage.getItem('doze_staff_key') || ''; } catch (e) {} }
+  return staffKey;
+}
+function askStaffKey() {
+  staffKey = '';
+  $('keyHost').style.display = host ? 'block' : 'none';
+  $('keyWeb').style.display = host ? 'none' : 'block';
+  if ($('keyModal').classList.contains('show')) return;
+  $('keyModal').classList.add('show');
+  if (!host) setTimeout(() => $('keyInput').focus(), 50);
+}
+function saveStaffKey(e) {
+  e.preventDefault();
+  const k = $('keyInput').value.trim().toUpperCase();
+  if (!k) return;
+  try { localStorage.setItem('doze_staff_key', k); } catch (err) {}
+  location.reload();
 }
 
 // ---------- bridge กับโปรแกรมบนคอม (AutoHotkey + WebView2) ----------
