@@ -262,6 +262,7 @@
       <button class="btn ghost" onclick="closePaid()" id="pmCancel">ยกเลิก</button>
       <button class="btn" onclick="confirmPaid()" id="pmOk">ยืนยัน</button>
     </div>
+    <button class="btn silver block" style="margin-top:8px" onclick="confirmPaid(true)" id="pmFollow">ยืนยัน และ ติดตามอาการ</button>
   </div>
 </div>
 
@@ -738,7 +739,7 @@ async function onPaid(m) {
     $('pmPts').textContent = fmt(amount);
     $('pmSub').textContent = '';
     showMsg('pmMsg', 'หาสมาชิกคนนี้ในระบบไม่ได้ (' + esc(lastErr) + ')<br>เพิ่มแต้มเองได้ที่แท็บค้นหา → "เพิ่ม / ลดแต้มเอง"', 'err');
-    $('pmOk').disabled = true; $('pmCancel').disabled = false;
+    $('pmOk').disabled = true; $('pmFollow').disabled = true; $('pmCancel').disabled = false;
     $('paidModal').classList.add('show');
     return;
   }
@@ -749,30 +750,42 @@ async function onPaid(m) {
   $('pmSub').textContent = 'แต้มคงเหลือหลังเพิ่ม ' + fmt(r.member.points + amount) + ' แต้ม · ' + r.member.tierName;
   hideMsg('pmMsg');
   if (m.guess) showMsg('pmMsg', '⚠️ บิลนี้<b>ไม่ได้ใส่ชื่อลูกค้า</b>ในไฮเจีย — ระบบเดาว่าเป็นลูกค้าที่เพิ่งเพิ่ม/เลือก<br>ถ้าไม่ใช่คนนี้ กด <b>ยกเลิก</b>', 'warn');
-  $('pmOk').disabled = false; $('pmCancel').disabled = false; $('pmOk').textContent = 'ยืนยัน';
+  $('pmOk').disabled = false; $('pmFollow').disabled = false; $('pmCancel').disabled = false; $('pmOk').textContent = 'ยืนยัน';
   $('paidModal').classList.add('show');
   hostLog('paid-popup ' + (m.bill || ''));
   setTimeout(() => $('pmOk').focus(), 50);
 }
-async function confirmPaid() {
-  if (!paid) return;
-  $('pmOk').disabled = true; $('pmCancel').disabled = true; $('pmOk').innerHTML = '<span class="spin"></span>';
+// follow = เพิ่มแต้มแล้วเปิดบัตรลูกค้าที่แท็บ "ติดตามอาการ" ต่อเลย
+async function confirmPaid(follow) {
+  if (!paid || $('pmCancel').disabled) return;        // กำลังบันทึกอยู่
+  const phone = paid.member.phone;
+  $('pmFollow').disabled = true; $('pmOk').disabled = true; $('pmCancel').disabled = true; $('pmOk').innerHTML = '<span class="spin"></span>';
   try {
     const r = await api('addPoints', { phone: paid.member.phone, amount: paid.amount, bill: paid.bill || '' }, true);
     hostLog('paid-confirm ' + (paid.bill || '') + ' ' + (r.success ? 'ok' : 'fail ' + (r.message || '')));
     if (r.success) {
       showMsg('pmMsg', 'เพิ่ม ' + fmt(paid.amount) + ' แต้มแล้ว · คงเหลือ ' + fmt(r.totalPoints) + ' แต้ม');
       if (current && current.phone === paid.member.phone) { current.points = r.totalPoints; current.yearlySpend = r.yearlySpend; }
-      setTimeout(closePaid, 1500);
+      setTimeout(() => follow ? goFollow(phone) : closePaid(), follow ? 900 : 1500);
     } else {
       showMsg('pmMsg', esc(r.message), r.duplicate ? 'warn' : 'err');
+      if (follow && r.duplicate) { setTimeout(() => goFollow(phone), 1200); return; }   // ได้แต้มไปแล้ว → ไปติดตามอาการต่อ
+      $('pmFollow').disabled = !!r.duplicate;
       $('pmCancel').disabled = false; $('pmOk').textContent = 'ยืนยัน'; $('pmOk').disabled = !!r.duplicate;
     }
-  } catch (e) { showMsg('pmMsg', 'บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง', 'err'); $('pmOk').disabled = false; $('pmCancel').disabled = false; $('pmOk').textContent = 'ยืนยัน'; }
+  } catch (e) { showMsg('pmMsg', 'บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง', 'err'); $('pmOk').disabled = false; $('pmFollow').disabled = false; $('pmCancel').disabled = false; $('pmOk').textContent = 'ยืนยัน'; }
+}
+async function goFollow(phone) {
+  if (paid) hostLog('paid-follow ' + (paid.bill || ''));
+  $('paidModal').classList.remove('show'); paid = null;
+  switchTab('search'); $('q').value = phone; nextPane = 'follow';
+  await doSearch(phone);
+  setTimeout(() => { if (current && current.phone === phone && $('fuNote')) { $('fuNote').scrollIntoView({ block: 'center' }); $('fuNote').focus(); } }, 80);
 }
 function closePaid() {
   if (paid) hostLog('paid-close ' + (paid.bill || ''));
   $('paidModal').classList.remove('show'); paid = null;
+  if ($('fuNote') && $('fuNote').value.trim()) return;   // พิมพ์อาการของลูกค้าค้างอยู่ → ไม่ล้าง ไม่ซ่อนแถบ
   current = null; $('memberArea').innerHTML = ''; $('q').value = '';
   hostHide();
 }
