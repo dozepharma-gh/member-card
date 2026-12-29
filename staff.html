@@ -970,8 +970,16 @@ async function loadPending(force) {
   } catch (e) { $('pendingList').innerHTML = '<div class="empty">โหลดไม่สำเร็จ</div>'; }
 }
 async function addPending(idx, btnId, msgId, noBill) {
-  const ok = await hygeiaAdd(pendingItems[idx], btnId, msgId, noBill);
+  const m = pendingItems[idx], was = current, q0 = $('q').value;
+  const ok = await hygeiaAdd(m, btnId, msgId, noBill);
   if (ok) setTimeout(loadPending, 1500);
+  // เพิ่มเข้าระบบอย่างเดียว → เปิดบัตรคนนั้นต่อ เผื่อใส่ชื่อ/แต้มในบิลที่ปิดไปแล้ว (ยกเว้นพนักงานเริ่มทำอย่างอื่นไปก่อน)
+  if (!ok || !noBill || current !== was || $('q').value !== q0 || document.querySelector('.modal.show')) return;
+  const note = $(msgId) ? $(msgId).innerHTML : '', warn = !!$(msgId) && $(msgId).classList.contains('warn');
+  await openMember(m.phone);
+  if (!current || current.phone !== m.phone) return;
+  if (!current.hygeiaAddedAt) { current.hygeiaAddedAt = 'now'; renderMember(); }
+  if (note) showMsg('hMsg', note, warn ? 'warn' : 'ok');
 }
 function clearSearch() {
   current = null; $('memberArea').innerHTML = ''; $('q').value = ''; hideMsg('searchMsg');
@@ -990,7 +998,7 @@ document.addEventListener('keydown', e => {
   if ($('tab-search').classList.contains('active') && (current || $('q').value)) { e.preventDefault(); clearSearch(); }
 });
 let nextPane = null;
-function openMember(phone, pane) { switchTab('search'); $('q').value = phone; nextPane = pane || null; doSearch(phone); }
+function openMember(phone, pane) { switchTab('search'); $('q').value = phone; nextPane = pane || null; return doSearch(phone); }
 
 // ---------- ติดตามอาการ ----------
 async function loadFollow() {
