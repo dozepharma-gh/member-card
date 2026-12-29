@@ -560,7 +560,8 @@ async function hygeiaSelect() {
 }
 
 const addingNow = new Map();   // เบอร์ → เวลาที่เริ่มเพิ่ม (กันกดซ้ำระหว่างกำลังเพิ่ม)
-async function hygeiaAdd(m, btnId, msgId) {
+// noBill = เพิ่มเข้าระบบไฮเจียอย่างเดียว ไม่ใส่ชื่อในบิลที่เปิดอยู่
+async function hygeiaAdd(m, btnId, msgId, noBill) {
   const b = $(btnId); const label = b.textContent;
   const startedAt = addingNow.get(m.phone);
   if (startedAt && Date.now() - startedAt < 90000) {
@@ -584,7 +585,7 @@ async function hygeiaAdd(m, btnId, msgId) {
       }
     } catch (e) { /* เช็กไม่ได้ก็ไปต่อ — โปรแกรมบนเครื่องกันซ้ำอีกชั้น */ }
     b.innerHTML = '<span class="spin"></span> กำลังเพิ่มในไฮเจีย…';
-    const r = await hostCall('hygeiaAdd', { member: { name: m.hygeiaName, phone: m.phone, group: m.hygeiaGroup, birth: m.birthTh } }, 60000);
+    const r = await hostCall(noBill ? 'hygeiaAddOnly' : 'hygeiaAdd', { member: { name: m.hygeiaName, phone: m.phone, group: m.hygeiaGroup, birth: m.birthTh } }, noBill ? 85000 : 60000);
     if (!r.ok && r.duplicate) {
       await api('markHygeia', { phone: m.phone, code: r.code || '' }, true);
       m.hygeiaAddedAt = 'now';
@@ -593,11 +594,11 @@ async function hygeiaAdd(m, btnId, msgId) {
       setTimeout(loadPending, 800); loadSummary();
       return false;
     }
-    return await afterAdd(m, r, b, label, msgId);
+    return await afterAdd(m, r, b, label, msgId, noBill);
   } finally { addingNow.delete(m.phone); }
 }
 
-async function afterAdd(m, r, b, label, msgId) {
+async function afterAdd(m, r, b, label, msgId, noBill) {
   if (r.ok) {
     // บันทึกว่าเพิ่มแล้ว — ลองซ้ำได้ 3 ครั้ง เผื่อระบบตอบช้า (ไม่งั้นชื่อจะค้างในรายการสมาชิกใหม่)
     for (let i = 0; i < 3; i++) {
@@ -605,7 +606,7 @@ async function afterAdd(m, r, b, label, msgId) {
       await new Promise(res => setTimeout(res, 1500));
     }
     m.hygeiaAddedAt = 'now';
-    const msg = 'เพิ่ม ' + esc(m.hygeiaName) + ' ในไฮเจียแล้ว' + (r.code ? ' (' + esc(r.code) + ')' : '');
+    const msg = 'เพิ่ม ' + esc(m.hygeiaName) + ' ในไฮเจียแล้ว' + (r.code ? ' (' + esc(r.code) + ')' : '') + (noBill ? ' · ไม่ได้ใส่ในบิล' : '');
     if (msgId) showMsg(msgId, msg); else { renderMember(); showMsg('hMsg', msg); }
     loadSummary(); setTimeout(loadPending, 1500);
     if (r.birthOk === 0) showMsg(msgId || 'hMsg', msg + '<br>วันเกิดอาจยังไม่ได้ใส่ — ตรวจในไฮเจียอีกครั้ง', 'warn');
@@ -961,14 +962,15 @@ async function loadPending(force) {
       <div class="item">
         <div class="t">${esc(m.hygeiaName)}</div>
         <div class="s">${fmtPhone(m.phone)} · ${esc(m.tierName)}${m.birthTh ? ' · เกิด ' + esc(m.birthTh) : ''}<br>สมัครเมื่อ ${esc(m.registeredAt)}</div>
-        <div class="a"><button class="btn" id="pa${i}" onclick="addPending(${pendingItems.length - 1 - i}, 'pa${i}', 'pm${i}')">เพิ่มลงไฮเจีย</button>
+        <div class="a" style="flex-wrap:wrap"><button class="btn" id="pa${i}" onclick="addPending(${pendingItems.length - 1 - i}, 'pa${i}', 'pm${i}')">เพิ่มลงไฮเจีย</button>
+        <button class="btn ghost" id="po${i}" onclick="addPending(${pendingItems.length - 1 - i}, 'po${i}', 'pm${i}', true)">เพิ่มเข้าระบบ (ไม่ใส่ในบิล)</button>
         <button class="btn ghost" onclick="openMember('${m.phone}', 'follow')">เปิดบัตร / ติดตามอาการ</button></div>
         <div class="msg" id="pm${i}"></div>
       </div>`).join('') : '<div class="empty">ไม่มีสมาชิกใหม่ที่รอเพิ่ม</div>';
   } catch (e) { $('pendingList').innerHTML = '<div class="empty">โหลดไม่สำเร็จ</div>'; }
 }
-async function addPending(idx, btnId, msgId) {
-  const ok = await hygeiaAdd(pendingItems[idx], btnId, msgId);
+async function addPending(idx, btnId, msgId, noBill) {
+  const ok = await hygeiaAdd(pendingItems[idx], btnId, msgId, noBill);
   if (ok) setTimeout(loadPending, 1500);
 }
 function clearSearch() {
