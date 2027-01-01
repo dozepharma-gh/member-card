@@ -142,6 +142,7 @@
     <button data-tab="follow">ติดตาม<span class="badge zero" id="bFollow">0</span></button>
     <button data-tab="reg">สมัคร</button>
     <button data-tab="today">วันนี้</button>
+    <button data-tab="edit">แก้ไข</button>
   </nav>
 </header>
 
@@ -183,6 +184,19 @@
       <button class="btn ghost" style="flex:0 0 auto" onclick="loadToday()">รีเฟรช</button>
     </div>
     <div class="list" id="todayList"><div class="empty">กำลังโหลด…</div></div>
+  </section>
+
+  <!-- แก้ไขข้อมูลสมาชิก -->
+  <section id="tab-edit">
+    <form class="search" id="edSearch" autocomplete="off">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6b6f75" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+      <label class="sr" for="edQ">ค้นหาสมาชิกที่จะแก้ไข</label>
+      <input type="text" id="edQ" placeholder="สมาชิกที่จะแก้ไข: เบอร์ / ชื่อ / สแกน QR">
+      <button class="sr" type="submit">ค้นหา</button>
+      <button class="clear" type="button" onclick="clearEdit()">ล้าง</button>
+    </form>
+    <div class="msg" id="edMsg"></div>
+    <div id="edArea" style="margin-top:16px"></div>
   </section>
 
   <!-- สมัครที่ร้าน -->
@@ -369,6 +383,7 @@ function switchTab(name) {
   if (name === 'follow') loadFollow();
   if (name === 'today') loadToday();
   if (name === 'search') setTimeout(() => $('q').focus(), 50);
+  if (name === 'edit') openEditTab();
 }
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
@@ -376,15 +391,20 @@ document.querySelectorAll('nav button').forEach(b => b.addEventListener('click',
 let current = null;
 $('searchForm').addEventListener('submit', e => { e.preventDefault(); doSearch($('q').value); });
 
-async function doSearch(q) {
+// แปลงข้อความที่พิมพ์/สแกน → { q, err }
+function cleanQuery(q) {
   q = String(q || '').trim();
-  hideMsg('searchMsg');
   // เครื่องสแกนพิมพ์ตอนแป้นเป็นภาษาไทย → ตัวเลขกลายเป็น ๅ/-ภถุึคตจ → แปลงกลับเป็นตัวเลข
   if (/^[ๅ\/\-ภถุึคตจ0-9]{9,}$/.test(q) && /[ๅภถุึคตจ]/.test(q)) q = q.replace(/[ๅ\/\-ภถุึคตจ]/g, c => ({ 'ๅ': '1', '/': '2', '-': '3', 'ภ': '4', 'ถ': '5', 'ุ': '6', 'ึ': '7', 'ค': '8', 'ต': '9', 'จ': '0' })[c]);
   const byName = /[^0-9\s\-+()]/.test(q);           // มีตัวอักษร = ค้นด้วยชื่อ
   if (!byName) q = q.replace(/\D/g, '');
-  if (!byName && q.length < 9) { showMsg('searchMsg', 'กรอกเบอร์โทร 10 หลัก ชื่อ/ชื่อเล่น หรือสแกน QR บัตรสมาชิก', 'err'); return; }
-  if (byName && q.length < 2) { showMsg('searchMsg', 'พิมพ์ชื่ออย่างน้อย 2 ตัวอักษร', 'err'); return; }
+  const err = !byName && q.length < 9 ? 'กรอกเบอร์โทร 10 หลัก ชื่อ/ชื่อเล่น หรือสแกน QR บัตรสมาชิก' : byName && q.length < 2 ? 'พิมพ์ชื่ออย่างน้อย 2 ตัวอักษร' : '';
+  return { q, err };
+}
+async function doSearch(text) {
+  hideMsg('searchMsg');
+  const { q, err } = cleanQuery(text);
+  if (err) { showMsg('searchMsg', err, 'err'); return; }
   $('memberArea').innerHTML = '<div class="empty"><span class="spin"></span> กำลังค้นหา…</div>';
   try {
     const r = await api('search', { q });
@@ -1023,6 +1043,138 @@ async function doneFollow(id) {
   if (r.success) loadFollow(); else alert(r.message);
 }
 function setFollowBadge(n) { $('bFollow').textContent = n; $('bFollow').classList.toggle('zero', !n); }
+
+// ---------- แก้ไขข้อมูลสมาชิก ----------
+// บันทึกลงระบบสมาชิกก่อน แล้วให้โปรแกรมบนคอมแก้ในไฮเจียตาม
+let ed = null, edSeq = 0;                             // { m, busy, hy } · hy = ข้อมูลที่ยังแก้ในไฮเจียไม่สำเร็จ
+$('edSearch').addEventListener('submit', e => { e.preventDefault(); loadEdit($('edQ').value); });
+function edVals() {
+  return { fullName: $('edName').value.replace(/\s+/g, ' ').trim(), nickname: $('edNick').value.replace(/\s+/g, ' ').trim(), phone: $('edPhone').value.replace(/\D/g, ''), birth: $('edBirth').value };
+}
+function edDirty() {
+  if (!ed || !$('edName')) return false;
+  const v = edVals(), m = ed.m;
+  return v.fullName !== m.fullName || v.nickname !== m.nickname || v.phone !== m.phone || v.birth !== (m.birthIso || '');
+}
+function openEditTab() {
+  if (ed && (ed.busy || ed.hy || edDirty())) return;  // กำลังแก้ค้างอยู่ → คงไว้
+  if (current) { $('edQ').value = current.phone; loadEdit(current.phone); }   // เปิดบัตรใครอยู่ → เตรียมคนนั้นให้เลย
+  else setTimeout(() => $('edQ').focus(), 50);
+}
+function clearEdit() {
+  if (ed && ed.busy) return;
+  edSeq++; ed = null; $('edArea').innerHTML = ''; $('edQ').value = ''; hideMsg('edMsg'); $('edQ').focus();
+}
+async function loadEdit(text) {
+  if (ed && ed.busy) return;
+  if (ed && (ed.hy || edDirty()) && !confirm((ed.hy ? 'ข้อมูลในไฮเจียของ ' : 'ข้อมูลที่แก้ไว้ของ ') + ed.m.hygeiaName + (ed.hy ? ' ยังไม่ได้แก้ตาม' : ' ยังไม่ได้บันทึก') + ' — เปิดคนใหม่เลยไหม?')) return;
+  hideMsg('edMsg');
+  const { q, err } = cleanQuery(text);
+  if (err) { showMsg('edMsg', err, 'err'); return; }
+  const my = ++edSeq; ed = null;
+  $('edArea').innerHTML = '<div class="empty"><span class="spin"></span> กำลังค้นหา…</div>';
+  let r = null;
+  try { r = await api('search', { q }); } catch (e) {}
+  if (my !== edSeq) return;
+  $('edArea').innerHTML = '';
+  if (!r) { showMsg('edMsg', 'เชื่อมต่อระบบไม่ได้ ลองใหม่อีกครั้ง', 'err'); return; }
+  if (!r.success) { showMsg('edMsg', esc(r.message), 'err'); return; }
+  if (r.multiple) {
+    $('edArea').innerHTML = `<div class="muted" style="margin-bottom:8px">พบ ${r.items.length} คน — กดเลือกคนที่จะแก้</div><div class="list">` +
+      r.items.map(m => `<div class="item" style="cursor:pointer" onclick="loadEdit('${esc(m.phone)}')"><div class="t">${esc(m.hygeiaName)}</div><div class="s">${fmtPhone(m.phone)} · ${fmt(m.points)} แต้ม</div></div>`).join('') + '</div>';
+    return;
+  }
+  ed = { m: r.member, busy: false, hy: null }; renderEdit();
+}
+function renderEdit() {
+  const m = ed.m;
+  $('edArea').innerHTML = `
+    <div class="card">
+      <h3>แก้ไขข้อมูลสมาชิก</h3>
+      <div class="muted">${esc(m.hygeiaName)} · ${fmtPhone(m.phone)} · ${fmt(m.points)} แต้ม${m.hygeiaCode ? ' · ' + esc(m.hygeiaCode) : ''}</div>
+      <label class="f" for="edName">ชื่อ-นามสกุล *</label><input type="text" id="edName">
+      <div class="row">
+        <div><label class="f" for="edNick">ชื่อเล่น</label><input type="text" id="edNick"></div>
+        <div><label class="f" for="edPhone">เบอร์โทร *</label><input type="tel" id="edPhone" inputmode="numeric"></div>
+      </div>
+      <label class="f" for="edBirth">วันเกิด <span class="muted" id="edBirthTh"></span></label><input type="date" id="edBirth">
+      <div class="row" style="margin-top:14px">
+        <button class="btn" type="button" id="edBtn" onclick="saveEdit()">บันทึกการแก้ไข</button>
+        <button class="btn ghost" style="flex:0 0 auto" type="button" id="edUndo" onclick="renderEdit()">คืนค่าเดิม</button>
+      </div>
+      <div class="muted" style="margin-top:10px">แต้มและประวัติไม่เปลี่ยน${m.hygeiaAddedAt ? ' · แก้ในไฮเจียให้ด้วย' : ' · ยังไม่อยู่ในไฮเจีย จึงแก้เฉพาะในระบบสมาชิก'}</div>
+    </div>`;
+  $('edName').value = m.fullName; $('edNick').value = m.nickname; $('edPhone').value = m.phone; $('edBirth').value = m.birthIso || '';
+  ['edName', 'edNick', 'edPhone', 'edBirth'].forEach(id => $(id).addEventListener('input', edCheck));
+  edCheck();
+}
+function edCheck() {
+  $('edBirthTh').textContent = $('edBirth').value ? '(' + thDate($('edBirth').value) + ')' : '';
+  $('edBtn').disabled = $('edUndo').disabled = ed.busy || !edDirty();
+}
+function edBusy(on) {
+  ed.busy = on;
+  ['edName', 'edNick', 'edPhone', 'edBirth', 'edQ'].forEach(id => { if ($(id)) $(id).disabled = on; });
+  if ($('edBtn')) { $('edBtn').innerHTML = on ? '<span class="spin"></span> กำลังบันทึก…' : 'บันทึกการแก้ไข'; edCheck(); }
+}
+async function saveEdit() {
+  if (!ed || ed.busy || !edDirty()) return;
+  const m = ed.m, v = edVals();
+  const bad = t => showMsg('edMsg', t, 'err');
+  if (!v.fullName) return bad('กรอกชื่อ-นามสกุล');
+  if (v.phone !== m.phone && !/^0[689]\d{8}$/.test(v.phone) && !/^0[2-57]\d{7}$/.test(v.phone)) return bad('เบอร์โทรไม่ถูกต้อง — มือถือต้องมี 10 หลัก เช่น 0812345678');
+  if (!v.birth && m.birthIso) return bad('ใส่วันเกิดให้ครบ (ลบวันเกิดที่มีอยู่ออกไม่ได้)');
+  if (v.birth && v.birth !== m.birthIso && (v.birth >= isoAdd(0) || v.birth < '1900-01-01')) return bad('วันเกิดไม่ถูกต้อง — ตรวจปีอีกครั้ง');
+  if (ed.hy) return edHyWarn('ทำรายการนี้ให้จบก่อนแก้เพิ่ม');
+  if (addingNow.size) return bad('กำลังเพิ่มสมาชิกลงไฮเจียอยู่ — รอให้เสร็จก่อน');
+  const name = v.fullName + (v.nickname ? ' [' + v.nickname + ']' : ''), diff = [];
+  const nameCh = v.fullName !== m.fullName || v.nickname !== m.nickname, phoneCh = v.phone !== m.phone, birthCh = v.birth !== (m.birthIso || '');
+  if (nameCh) diff.push('ชื่อ: ' + m.hygeiaName + ' → ' + name);
+  if (phoneCh) diff.push('เบอร์: ' + fmtPhone(m.phone) + ' → ' + fmtPhone(v.phone));
+  if (birthCh) diff.push('วันเกิด: ' + (m.birthTh || 'ไม่มี') + ' → ' + thDate(v.birth));
+  if (!confirm('ยืนยันแก้ไขข้อมูลของ ' + m.hygeiaName + '?\n\n' + diff.join('\n'))) return;
+  edBusy(true); showMsg('edMsg', '<span class="spin"></span> กำลังบันทึกในระบบสมาชิก…');
+  let r = null;
+  try {
+    r = await api('updateMember', { phone: m.phone, newPhone: v.phone, fullName: v.fullName, nickname: v.nickname, birthdate: v.birth, was: { fullName: m.fullName, nickname: m.nickname, birthIso: m.birthIso || '' } }, true, 60000);
+  } catch (e) {}
+  hostLog('edit-save ' + (m.hygeiaCode || m.phone) + ' ' + (r ? (r.success ? 'ok' : 'fail ' + (r.message || '')) : 'net-error'));
+  if (!r || !r.success) {
+    edBusy(false);
+    bad(!r ? 'ไม่ได้รับคำตอบจากระบบ อาจบันทึกไปแล้ว — ค้นหาสมาชิกคนนี้ใหม่เพื่อดูข้อมูลล่าสุดก่อนกดซ้ำ'
+      : /unknown fn/.test(r.message || '') ? 'ระบบหลังบ้านยังเป็นรุ่นเก่า — ต้อง Deploy Code.gs ตัวใหม่ก่อน' : esc(r.message));
+    return;
+  }
+  const was = m.phone, oldName = m.hygeiaName;
+  Object.assign(m, r.member);
+  if (current && current !== m && current.phone === was) Object.assign(current, r.member);   // บัตรที่เปิดค้างไว้ในแท็บค้นหา
+  if (current && current.phone === m.phone && !($('fuNote') && $('fuNote').value.trim())) { renderMember(); if ($('q').value === was) $('q').value = m.phone; }
+  renderEdit(); loadSummary();
+  if (m.hygeiaAddedAt) ed.hy = { code: m.hygeiaCode || '', oldPhone: was, oldName, name: nameCh ? m.hygeiaName : '', phone: phoneCh ? m.phone : '', birth: birthCh ? m.birthTh : '' };
+  await edHygeia();
+}
+async function edHygeia() {
+  const my = ed, h = my && my.hy, m = my && my.m;
+  if (!my) return;
+  if (!h) { edBusy(false); showMsg('edMsg', 'บันทึกแล้ว'); return; }
+  edBusy(true); showMsg('edMsg', 'บันทึกในระบบสมาชิกแล้ว<br><span class="spin"></span> กำลังแก้ในไฮเจีย — อย่าเพิ่งใช้เมาส์หรือคีย์บอร์ด…');
+  const r = await hostCall('hygeiaEdit', { edit: h }, 110000);
+  edBusy(false);
+  if (r.ok) {
+    my.hy = null;
+    if (r.code && !m.hygeiaCode) { m.hygeiaCode = r.code; api('markHygeia', { phone: m.phone, code: r.code }, true).catch(() => {}); }
+    showMsg('edMsg', 'แก้ไขแล้วทั้งในระบบสมาชิกและไฮเจีย' + (r.code ? ' (' + esc(r.code) + ')' : ''));
+    return;
+  }
+  const why = !host ? 'หน้านี้ไม่ได้เปิดในโปรแกรมบนคอมร้าน' : /คำสั่งไม่ถูกต้อง/.test(r.error || '') ? 'โปรแกรมบนคอมยังเป็นรุ่นเก่า — ปิดแล้วเปิด doze. Member ใหม่' : (r.error || 'ไม่ทราบสาเหตุ');
+  edHyWarn(why);
+}
+function edHyWarn(why) {
+  showMsg('edMsg', 'บันทึกในระบบสมาชิกแล้ว แต่<b>ยังไม่ได้แก้ในไฮเจีย</b>: ' + esc(why) +
+    '<div class="row" style="margin-top:8px">' + (host ? '<button class="btn" type="button" onclick="edHygeia()">ลองแก้ในไฮเจียอีกครั้ง</button>' : '') +
+    '<button class="btn ghost" type="button" onclick="edManual()">ฉันแก้ในไฮเจียเองแล้ว</button></div>', 'warn');
+}
+function edManual() { if (ed && !ed.busy) { ed.hy = null; showMsg('edMsg', 'บันทึกแล้ว'); } }
 
 // ---------- สมัครที่ร้าน ----------
 async function registerInStore() {
